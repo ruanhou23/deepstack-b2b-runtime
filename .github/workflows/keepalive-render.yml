@@ -1,0 +1,39 @@
+name: Keep Render Backend Awake 24/7
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping-health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Ping Render health endpoint and verify signature engine
+        run: |
+          METRICS=$(curl -fsS --retry 2 --retry-delay 5 --max-time 45 -o /tmp/health.json -w "%{http_code} %{time_total}" https://deepstack-b2b-api.onrender.com/health)
+          HTTP_CODE=$(echo "$METRICS" | awk '{print $1}')
+          TIME_SEC=$(echo "$METRICS" | awk '{print $2}')
+          python3 - "$HTTP_CODE" "$TIME_SEC" <<'PY'
+          import json
+          import sys
+
+          http_code = int(sys.argv[1])
+          latency_ms = round(float(sys.argv[2]) * 1000, 1)
+          with open("/tmp/health.json", "r", encoding="utf-8") as fh:
+              payload = json.load(fh)
+
+          assert http_code == 200, f"Expected HTTP 200, got {http_code}"
+          assert payload.get("status") == "ok", f"Unexpected status: {payload.get('status')}"
+          assert payload.get("loaded_signatures_count") == 139, (
+              f"Expected 139 signatures, got {payload.get('loaded_signatures_count')}"
+          )
+          print(
+              f"Health check OK: HTTP {http_code} | latency={latency_ms}ms | "
+              f"status={payload['status']} | loaded_signatures_count={payload['loaded_signatures_count']}"
+          )
+          PY
